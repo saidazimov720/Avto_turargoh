@@ -1,0 +1,1817 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SmartPark IoT — Parking Management & Optimization Simulator</title>
+
+  <!-- Tailwind CSS CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: { mono: ['JetBrains Mono', 'Consolas', 'monospace'] }
+        }
+      }
+    };
+  </script>
+
+  <!-- Chart.js CDN -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+
+  <!-- FontAwesome CDN -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css" />
+
+  <style>
+    /* ── Global tokens ───────────────────────────────────────── */
+    :root {
+      --c-available : #10b981;
+      --c-occupied  : #ef4444;
+      --c-reserved  : #f59e0b;
+      --c-defective : #6b7280;
+      --c-bg        : #080e1a;
+      --c-card      : #0f172a;
+      --c-slot      : #111827;
+      --c-border    : #1e2a3a;
+      --c-term-bg   : #050c05;
+      --c-term-text : #00ff88;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      background-color: var(--c-bg);
+      background-image:
+        radial-gradient(ellipse 60% 50% at 15% 40%, rgba(59,130,246,.06) 0%, transparent 60%),
+        radial-gradient(ellipse 50% 40% at 85% 20%, rgba(16,185,129,.05) 0%, transparent 60%);
+      min-height: 100vh;
+      font-family: 'JetBrains Mono', Consolas, 'Courier New', monospace;
+      color: #e2e8f0;
+    }
+
+    /* ── Header ─────────────────────────────────────────────── */
+    .site-header {
+      background: linear-gradient(135deg, #080e1a 0%, #0f172a 100%);
+      border-bottom: 1px solid var(--c-border);
+      position: sticky; top: 0; z-index: 50;
+    }
+
+    /* ── Metric cards ────────────────────────────────────────── */
+    .metric-card {
+      background: var(--c-card);
+      border: 1px solid var(--c-border);
+      border-radius: 14px;
+      padding: 18px 20px;
+      position: relative;
+      overflow: hidden;
+      transition: transform .25s ease, box-shadow .25s ease;
+    }
+    .metric-card:hover { transform: translateY(-2px); box-shadow: 0 8px 30px rgba(0,0,0,.35); }
+    .metric-card::before {
+      content: '';
+      position: absolute; top: 0; left: 0; right: 0; height: 2px;
+    }
+    .mc-total    ::before { background: linear-gradient(90deg,#3b82f6,#8b5cf6); }
+    .mc-occupied ::before { background: linear-gradient(90deg,#ef4444,#f97316); }
+    .mc-available::before { background: linear-gradient(90deg,#10b981,#06b6d4); }
+    .mc-defective::before { background: linear-gradient(90deg,#6b7280,#9ca3af); }
+    /* add top bar per card */
+    .mc-total    { border-top: 2px solid #3b82f6; }
+    .mc-occupied { border-top: 2px solid #ef4444; }
+    .mc-available{ border-top: 2px solid #10b981; }
+    .mc-defective{ border-top: 2px solid #6b7280; }
+
+    .bar-track { height: 4px; background: #1e293b; border-radius: 2px; overflow: hidden; }
+    .bar-fill  { height: 100%; border-radius: 2px; transition: width .6s ease, background-color .6s ease; }
+
+    /* ── Parking slot ────────────────────────────────────────── */
+    .parking-slot {
+      position: relative;
+      border: 2px solid var(--c-border);
+      border-radius: 10px;
+      padding: 10px 6px 8px;
+      cursor: pointer;
+      transition: border-color .35s ease, box-shadow .35s ease, background .35s ease, transform .2s ease;
+      background: var(--c-slot);
+      text-align: center;
+      min-height: 105px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: space-between;
+      user-select: none;
+    }
+    .parking-slot:hover { transform: translateY(-3px); filter: brightness(1.18); }
+
+    .slot-available {
+      border-color: var(--c-available);
+      box-shadow: 0 0 10px rgba(16,185,129,.35);
+      background: linear-gradient(160deg, rgba(16,185,129,.1) 0%, rgba(16,185,129,.04) 100%);
+    }
+    .slot-occupied {
+      border-color: var(--c-occupied);
+      box-shadow: 0 0 10px rgba(239,68,68,.35);
+      background: linear-gradient(160deg, rgba(239,68,68,.12) 0%, rgba(239,68,68,.04) 100%);
+    }
+    .slot-reserved {
+      border-color: var(--c-reserved);
+      box-shadow: 0 0 10px rgba(245,158,11,.35);
+      background: linear-gradient(160deg, rgba(245,158,11,.12) 0%, rgba(245,158,11,.04) 100%);
+    }
+    .slot-defective {
+      border-color: var(--c-defective);
+      box-shadow: none;
+      background: linear-gradient(160deg, rgba(107,114,128,.1) 0%, rgba(107,114,128,.04) 100%);
+      opacity: .65;
+    }
+    .slot-recommended {
+      animation: recommendPulse 1.4s ease-in-out infinite !important;
+      border-color: #3b82f6 !important;
+    }
+    @keyframes recommendPulse {
+      0%,100% { box-shadow: 0 0 8px rgba(59,130,246,.5), 0 0 20px rgba(59,130,246,.25); }
+      50%      { box-shadow: 0 0 22px rgba(59,130,246,.9), 0 0 45px rgba(59,130,246,.4); }
+    }
+
+    /* Slot icon colors */
+    .slot-icon { font-size: 1.65rem; transition: transform .3s ease, color .3s ease; }
+    .slot-available  .slot-icon { color: var(--c-available); }
+    .slot-occupied   .slot-icon { color: var(--c-occupied);  }
+    .slot-reserved   .slot-icon { color: var(--c-reserved);  }
+    .slot-defective  .slot-icon { color: var(--c-defective); }
+
+    @keyframes carEnter {
+      0%   { transform: scale(0) rotate(-25deg); opacity: 0; }
+      100% { transform: scale(1) rotate(0deg);   opacity: 1; }
+    }
+    @keyframes carExit {
+      0%   { transform: scale(1); opacity: 1; }
+      100% { transform: scale(0) rotate(25deg); opacity: 0; }
+    }
+    .car-enter { animation: carEnter .45s cubic-bezier(.34,1.56,.64,1) forwards; }
+    .car-exit  { animation: carExit  .35s ease-in forwards; }
+
+    /* Slot label / badge */
+    .slot-label  { font-size: .6rem;  font-weight: 700; letter-spacing: .1em; color: #64748b; }
+    .slot-status { font-size: .55rem; font-weight: 700; letter-spacing: .08em; }
+    .slot-sensor { font-size: .5rem;  color: #475569; background: rgba(255,255,255,.06); padding: 1px 4px; border-radius: 3px; }
+    .slot-asset  { font-size: .48rem; font-weight: 600; color: rgba(255,255,255,.55); }
+
+    .status-color-available  { color: var(--c-available); }
+    .status-color-occupied   { color: var(--c-occupied);  }
+    .status-color-reserved   { color: var(--c-reserved);  }
+    .status-color-defective  { color: var(--c-defective); }
+
+    /* ── Drive aisle ─────────────────────────────────────────── */
+    .drive-aisle {
+      grid-column: 1 / -1;
+      display: flex; align-items: center; justify-content: center; gap: 10px;
+      padding: 6px 0;
+      color: #334155; font-size: .62rem; letter-spacing: .18em;
+    }
+    .drive-aisle-line {
+      flex: 1; border-top: 1px dashed #1e3a5f;
+    }
+
+    /* ── Parking grid container ──────────────────────────────── */
+    .parking-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 10px;
+    }
+    @media (max-width: 480px) {
+      .parking-grid { grid-template-columns: repeat(2, 1fr); }
+    }
+
+    /* ── Toggle switch ───────────────────────────────────────── */
+    .toggle       { position: relative; display: inline-block; width: 50px; height: 26px; }
+    .toggle input { opacity: 0; width: 0; height: 0; }
+    .toggle-track {
+      position: absolute; cursor: pointer;
+      inset: 0; background: #1e293b;
+      border-radius: 26px; transition: .3s;
+    }
+    .toggle-track::before {
+      content: ''; position: absolute;
+      width: 18px; height: 18px; left: 4px; bottom: 4px;
+      background: #fff; border-radius: 50%; transition: .3s;
+    }
+    .toggle input:checked + .toggle-track { background: #10b981; }
+    .toggle input:checked + .toggle-track::before { transform: translateX(24px); }
+
+    /* ── Section title ───────────────────────────────────────── */
+    .sec-title {
+      display: flex; align-items: center; gap: 8px;
+      font-size: .7rem; text-transform: uppercase; letter-spacing: .15em;
+      color: #475569; font-weight: 600; margin-bottom: 14px;
+    }
+
+    /* ── Panel cards ─────────────────────────────────────────── */
+    .panel {
+      background: var(--c-card);
+      border: 1px solid var(--c-border);
+      border-radius: 14px;
+      padding: 18px;
+    }
+
+    /* ── Terminal ────────────────────────────────────────────── */
+    .terminal-window {
+      background: var(--c-term-bg);
+      border: 1px solid rgba(0,255,136,.18);
+      border-radius: 8px;
+      height: 220px;
+      overflow-y: auto;
+      padding: 10px 12px;
+      scroll-behavior: smooth;
+      font-size: .72rem;
+      line-height: 1.7;
+    }
+    .terminal-window::-webkit-scrollbar { width: 4px; }
+    .terminal-window::-webkit-scrollbar-track { background: #020902; }
+    .terminal-window::-webkit-scrollbar-thumb { background: rgba(0,255,136,.25); border-radius: 2px; }
+
+    .log-entry { border-bottom: 1px solid rgba(0,255,136,.04); padding: 1px 0; }
+    .log-ts    { color: rgba(0,255,136,.4); }
+    .log-available  { color: #4ade80; }
+    .log-occupied   { color: #f87171; }
+    .log-reserved   { color: #fbbf24; }
+    .log-defective  { color: #94a3b8; }
+    .log-system     { color: #60a5fa; }
+    .log-routing    { color: #c084fc; }
+
+    @keyframes blink { 0%,100%{opacity:1} 50%{opacity:0} }
+    .cursor {
+      display: inline-block; width: 7px; height: 13px;
+      background: var(--c-term-text);
+      animation: blink 1s step-end infinite;
+      vertical-align: bottom; margin-left: 2px;
+    }
+
+    /* ── Status dot ──────────────────────────────────────────── */
+    .dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
+    @keyframes dotPulse {
+      0%,100%{ box-shadow: 0 0 0 0 rgba(16,185,129,.5); }
+      50%    { box-shadow: 0 0 0 5px rgba(16,185,129,0); }
+    }
+    .dot-online { background: #10b981; animation: dotPulse 2s ease-in-out infinite; }
+
+    /* ── Modal ───────────────────────────────────────────────── */
+    .modal-bg {
+      position: fixed; inset: 0;
+      background: rgba(0,0,0,.7);
+      backdrop-filter: blur(5px);
+      z-index: 100;
+      display: flex; align-items: center; justify-content: center;
+    }
+    @keyframes modalIn {
+      from { transform: scale(.82) translateY(16px); opacity: 0; }
+      to   { transform: scale(1)   translateY(0);    opacity: 1; }
+    }
+    .modal-box {
+      background: #0f172a;
+      border: 1px solid #1e2a3a;
+      border-radius: 18px;
+      padding: 24px;
+      width: 330px; max-width: 92vw;
+      animation: modalIn .28s cubic-bezier(.34,1.56,.64,1);
+    }
+
+    /* ── Entrance / exit arrows ──────────────────────────────── */
+    .gradient-line-enter { background: linear-gradient(to right,  #1d4ed8, transparent); }
+    .gradient-line-exit  { background: linear-gradient(to left,   #9a3412, transparent); }
+
+    /* ── Scrollbar for panels ────────────────────────────────── */
+    .custom-scroll::-webkit-scrollbar { width: 5px; }
+    .custom-scroll::-webkit-scrollbar-track { background: rgba(255,255,255,.04); }
+    .custom-scroll::-webkit-scrollbar-thumb { background: rgba(255,255,255,.15); border-radius: 3px; }
+
+    /* ── Animations ──────────────────────────────────────────── */
+    @keyframes fadeUp {
+      from { opacity: 0; transform: translateY(8px); }
+      to   { opacity: 1; transform: translateY(0); }
+    }
+    .fade-up { animation: fadeUp .4s ease forwards; }
+
+    /* ── Revenue metric cards ────────────────────────────────── */
+    .mc-revenue  { border-top: 2px solid #a855f7; }
+    .mc-txns     { border-top: 2px solid #06b6d4; }
+    .mc-avgfare  { border-top: 2px solid #f97316; }
+
+    /* ── Payment method buttons ──────────────────────────────── */
+    .pay-method-btn {
+      border: 1px solid #1e2a3a;
+      border-radius: 10px;
+      padding: 9px 10px;
+      cursor: pointer;
+      transition: all .2s ease;
+      background: rgba(255,255,255,.03);
+      text-align: left;
+      width: 100%;
+      display: flex; align-items: center; gap: 9px;
+      color: #94a3b8; font-size: .72rem; font-family: inherit;
+    }
+    .pay-method-btn:hover { border-color: #3b82f6; background: rgba(59,130,246,.07); color: #e2e8f0; }
+    .pay-method-btn.selected { border-color: #3b82f6; background: rgba(59,130,246,.14); color: #fff; }
+    .method-icon {
+      width: 28px; height: 28px; border-radius: 7px;
+      display: flex; align-items: center; justify-content: center;
+      font-size: .85rem; flex-shrink: 0;
+    }
+
+    /* ── Payment processing animation ────────────────────────── */
+    @keyframes spinPay { to { transform: rotate(360deg); } }
+    .spin { animation: spinPay .75s linear infinite; display: inline-block; }
+
+    @keyframes checkPop {
+      0%   { transform: scale(0) rotate(-20deg); opacity: 0; }
+      70%  { transform: scale(1.2) rotate(4deg);  opacity: 1; }
+      100% { transform: scale(1)   rotate(0);     opacity: 1; }
+    }
+    .check-pop { animation: checkPop .5s cubic-bezier(.34,1.56,.64,1) forwards; }
+
+    /* ── Transaction history rows ────────────────────────────── */
+    .txn-row {
+      display: flex; align-items: center; gap: 8px;
+      padding: 6px 0; font-size: .68rem;
+      border-bottom: 1px solid rgba(255,255,255,.04);
+      animation: fadeUp .3s ease;
+    }
+    .txn-row:last-child { border-bottom: none; }
+
+    /* ── Terminal payment log colour ─────────────────────────── */
+    .log-payment { color: #a3e635; }
+  </style>
+</head>
+
+<body class="dark">
+
+<!-- ═══════════════════════════════════════ HEADER ══ -->
+<header class="site-header px-4 md:px-6 py-3">
+  <div class="max-w-7xl mx-auto flex items-center justify-between gap-3">
+
+    <!-- Brand -->
+    <div class="flex items-center gap-3 min-w-0">
+      <div class="w-9 h-9 rounded-xl bg-blue-600 flex items-center justify-center flex-shrink-0">
+        <i class="fas fa-square-parking text-white text-base"></i>
+      </div>
+      <div class="min-w-0">
+        <h1 class="text-white font-bold text-sm md:text-base tracking-wide leading-none">
+          SmartPark <span class="text-blue-400">IoT</span>
+        </h1>
+        <p class="text-slate-500 text-xs mt-0.5 truncate">Parking Management &amp; Optimization Simulator</p>
+      </div>
+    </div>
+
+    <!-- Controls -->
+    <div class="flex items-center gap-3 md:gap-4 flex-shrink-0">
+
+      <!-- MQTT status -->
+      <div class="hidden md:flex items-center gap-2 text-xs text-slate-400">
+        <span class="dot dot-online"></span>
+        MQTT Online
+      </div>
+
+      <!-- Auto-Sim toggle -->
+      <div class="flex items-center gap-2">
+        <span class="text-xs text-slate-400 hidden sm:inline">Auto&#8209;Sim</span>
+        <label class="toggle">
+          <input type="checkbox" id="autoSimToggle" />
+          <span class="toggle-track"></span>
+        </label>
+      </div>
+
+      <!-- Smart Route button -->
+      <button id="smartRouteBtn"
+        class="flex items-center gap-1.5 px-3 py-1.5 bg-blue-600 hover:bg-blue-500
+               text-white text-xs font-semibold rounded-lg transition-colors duration-200">
+        <i class="fas fa-route text-xs"></i>
+        <span class="hidden sm:inline">Smart Route</span>
+      </button>
+
+      <!-- Clock -->
+      <div id="liveClock" class="text-xs text-slate-500 font-mono hidden md:block tabular-nums"></div>
+    </div>
+
+  </div>
+</header>
+
+<!-- ═══════════════════════════════════════ MAIN ══ -->
+<main class="max-w-7xl mx-auto px-4 md:px-6 py-5 space-y-5">
+
+  <!-- ── Metric Cards ─────────────────────────────────────── -->
+  <section class="grid grid-cols-2 lg:grid-cols-4 gap-4">
+
+    <!-- Total -->
+    <div class="metric-card mc-total">
+      <div class="flex items-start justify-between">
+        <div>
+          <p class="text-slate-500 text-xs uppercase tracking-widest mb-1">Total Spots</p>
+          <p class="text-3xl font-bold text-white tabular-nums" id="statTotal">16</p>
+        </div>
+        <div class="w-9 h-9 rounded-lg bg-blue-600/20 flex items-center justify-center">
+          <i class="fas fa-map-marker-alt text-blue-400 text-sm"></i>
+        </div>
+      </div>
+      <div class="mt-3">
+        <div class="bar-track"><div class="bar-fill bg-blue-500" id="barTotal" style="width:100%"></div></div>
+        <p class="text-xs text-slate-600 mt-1.5">Zone A — Level 1</p>
+      </div>
+    </div>
+
+    <!-- Occupied -->
+    <div class="metric-card mc-occupied">
+      <div class="flex items-start justify-between">
+        <div>
+          <p class="text-slate-500 text-xs uppercase tracking-widest mb-1">Occupied</p>
+          <p class="text-3xl font-bold text-red-400 tabular-nums" id="statOccupied">0</p>
+        </div>
+        <div class="w-9 h-9 rounded-lg bg-red-600/20 flex items-center justify-center">
+          <i class="fas fa-car text-red-400 text-sm"></i>
+        </div>
+      </div>
+      <div class="mt-3">
+        <div class="bar-track"><div class="bar-fill bg-red-500" id="barOccupied" style="width:0%"></div></div>
+        <p class="text-xs text-slate-600 mt-1.5" id="statOccPct">0% of capacity</p>
+      </div>
+    </div>
+
+    <!-- Available -->
+    <div class="metric-card mc-available">
+      <div class="flex items-start justify-between">
+        <div>
+          <p class="text-slate-500 text-xs uppercase tracking-widest mb-1">Available</p>
+          <p class="text-3xl font-bold text-emerald-400 tabular-nums" id="statAvailable">16</p>
+        </div>
+        <div class="w-9 h-9 rounded-lg bg-emerald-600/20 flex items-center justify-center">
+          <i class="fas fa-circle-check text-emerald-400 text-sm"></i>
+        </div>
+      </div>
+      <div class="mt-3">
+        <div class="bar-track"><div class="bar-fill bg-emerald-500" id="barAvailable" style="width:100%"></div></div>
+        <p class="text-xs text-slate-600 mt-1.5" id="statAvlPct">100% free</p>
+      </div>
+    </div>
+
+    <!-- Defective -->
+    <div class="metric-card mc-defective">
+      <div class="flex items-start justify-between">
+        <div>
+          <p class="text-slate-500 text-xs uppercase tracking-widest mb-1">Sensor Faults</p>
+          <p class="text-3xl font-bold text-slate-400 tabular-nums" id="statDefective">0</p>
+        </div>
+        <div class="w-9 h-9 rounded-lg bg-slate-600/20 flex items-center justify-center">
+          <i class="fas fa-triangle-exclamation text-slate-400 text-sm"></i>
+        </div>
+      </div>
+      <div class="mt-3">
+        <div class="bar-track"><div class="bar-fill bg-slate-500" id="barDefective" style="width:0%"></div></div>
+        <p class="text-xs text-slate-600 mt-1.5" id="statDefPct">All sensors nominal</p>
+      </div>
+    </div>
+
+  </section>
+
+  <!-- ── Revenue / Payment Metrics ───────────────────────── -->
+  <section class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+
+    <!-- Total Revenue -->
+    <div class="metric-card mc-revenue">
+      <div class="flex items-start justify-between">
+        <div>
+          <p class="text-slate-500 text-xs uppercase tracking-widest mb-1">Total Revenue</p>
+          <p class="text-3xl font-bold text-purple-400 tabular-nums" id="statRevenue">$0.00</p>
+        </div>
+        <div class="w-9 h-9 rounded-lg bg-purple-600/20 flex items-center justify-center">
+          <i class="fas fa-dollar-sign text-purple-400 text-sm"></i>
+        </div>
+      </div>
+      <div class="mt-3">
+        <div class="bar-track"><div class="bar-fill bg-purple-500" id="barRevenue" style="width:0%"></div></div>
+        <p class="text-xs text-slate-600 mt-1.5" id="statRevenueDetail">0 transactions collected</p>
+      </div>
+    </div>
+
+    <!-- Transactions -->
+    <div class="metric-card mc-txns">
+      <div class="flex items-start justify-between">
+        <div>
+          <p class="text-slate-500 text-xs uppercase tracking-widest mb-1">Transactions</p>
+          <p class="text-3xl font-bold text-cyan-400 tabular-nums" id="statTxns">0</p>
+        </div>
+        <div class="w-9 h-9 rounded-lg bg-cyan-600/20 flex items-center justify-center">
+          <i class="fas fa-receipt text-cyan-400 text-sm"></i>
+        </div>
+      </div>
+      <div class="mt-3">
+        <div class="bar-track"><div class="bar-fill bg-cyan-500" id="barTxns" style="width:0%"></div></div>
+        <p class="text-xs text-slate-600 mt-1.5" id="statTxnsDetail">Paid this session</p>
+      </div>
+    </div>
+
+    <!-- Avg Fare -->
+    <div class="metric-card mc-avgfare">
+      <div class="flex items-start justify-between">
+        <div>
+          <p class="text-slate-500 text-xs uppercase tracking-widest mb-1">Avg. Fare</p>
+          <p class="text-3xl font-bold text-orange-400 tabular-nums" id="statAvgFare">$0.00</p>
+        </div>
+        <div class="w-9 h-9 rounded-lg bg-orange-600/20 flex items-center justify-center">
+          <i class="fas fa-coins text-orange-400 text-sm"></i>
+        </div>
+      </div>
+      <div class="mt-3">
+        <div class="bar-track"><div class="bar-fill bg-orange-500" id="barAvgFare" style="width:0%"></div></div>
+        <p class="text-xs text-slate-600 mt-1.5" id="statTopMethod">No transactions yet</p>
+      </div>
+    </div>
+
+  </section>
+
+  <!-- ── Grid + Right Panel ────────────────────────────────── -->
+  <section class="grid grid-cols-1 lg:grid-cols-3 gap-5">
+
+    <!-- Parking Grid -->
+    <div class="panel lg:col-span-2">
+
+      <div class="sec-title">
+        <i class="fas fa-table-cells text-blue-400"></i>
+        IoT Parking Grid — Zone A
+        <span class="ml-auto text-blue-400 normal-case font-normal tracking-normal text-xs">
+          <i class="fas fa-wifi mr-1"></i>16 sensors active
+        </span>
+      </div>
+
+      <!-- Legend -->
+      <div class="flex flex-wrap gap-x-4 gap-y-1.5 mb-4">
+        <span class="flex items-center gap-1.5 text-xs text-slate-400">
+          <span class="w-2.5 h-2.5 rounded-sm bg-emerald-500 inline-block"></span>Available
+        </span>
+        <span class="flex items-center gap-1.5 text-xs text-slate-400">
+          <span class="w-2.5 h-2.5 rounded-sm bg-red-500 inline-block"></span>Occupied
+        </span>
+        <span class="flex items-center gap-1.5 text-xs text-slate-400">
+          <span class="w-2.5 h-2.5 rounded-sm bg-amber-500 inline-block"></span>Reserved
+        </span>
+        <span class="flex items-center gap-1.5 text-xs text-slate-400">
+          <span class="w-2.5 h-2.5 rounded-sm bg-slate-600 inline-block"></span>Defective
+        </span>
+      </div>
+
+      <!-- Entrance label -->
+      <div class="flex items-center gap-2 mb-3">
+        <i class="fas fa-arrow-right text-blue-400 text-xs animate-bounce" style="animation-direction:alternate"></i>
+        <span class="text-blue-400 text-xs tracking-widest">ENTRANCE</span>
+        <div class="flex-1 h-px gradient-line-enter"></div>
+      </div>
+
+      <!-- THE GRID -->
+      <div id="parkingGrid" class="parking-grid"></div>
+
+      <!-- Exit label -->
+      <div class="flex items-center gap-2 mt-3">
+        <div class="flex-1 h-px gradient-line-exit"></div>
+        <span class="text-orange-500 text-xs tracking-widest">EXIT</span>
+        <i class="fas fa-arrow-right text-orange-500 text-xs"></i>
+      </div>
+
+    </div>
+
+    <!-- Right Panel -->
+    <div class="space-y-4">
+
+      <!-- Occupancy Trend Chart -->
+      <div class="panel">
+        <div class="sec-title">
+          <i class="fas fa-chart-line text-emerald-400"></i>
+          Occupancy Trend
+          <span class="ml-auto text-slate-500 normal-case font-normal tracking-normal">
+            <span class="dot dot-online mr-1" style="width:5px;height:5px;"></span>live
+          </span>
+        </div>
+        <div style="position:relative;height:170px;">
+          <canvas id="occupancyChart"></canvas>
+        </div>
+      </div>
+
+      <!-- Smart Routing Panel -->
+      <div class="panel">
+        <div class="sec-title">
+          <i class="fas fa-route text-purple-400"></i>
+          Smart Routing
+        </div>
+        <div id="routingDisplay">
+          <div class="flex flex-col items-center justify-center py-5 text-slate-600 text-xs gap-2">
+            <i class="fas fa-route text-3xl opacity-25"></i>
+            <p class="text-center">Press <strong class="text-slate-400">Smart Route</strong> to<br/>find optimal parking</p>
+          </div>
+        </div>
+      </div>
+
+      <!-- Status Distribution Doughnut -->
+      <div class="panel">
+        <div class="sec-title">
+          <i class="fas fa-chart-pie text-amber-400"></i>
+          Status Distribution
+        </div>
+        <div style="position:relative;height:140px;">
+          <canvas id="distChart"></canvas>
+        </div>
+      </div>
+
+      <!-- Payment History -->
+      <div class="panel">
+        <div class="sec-title">
+          <i class="fas fa-receipt text-lime-400"></i>
+          Payment History
+          <span class="ml-auto text-slate-600 normal-case font-normal tracking-normal" id="payHistCount">0 txns</span>
+        </div>
+        <div id="payHistoryList" class="max-h-52 overflow-y-auto custom-scroll">
+          <div class="flex flex-col items-center justify-center py-5 text-slate-700 text-xs gap-1.5">
+            <i class="fas fa-receipt text-2xl opacity-20"></i>
+            <p>No payments processed yet</p>
+          </div>
+        </div>
+      </div>
+
+    </div>
+  </section>
+
+  <!-- ── IoT Terminal ──────────────────────────────────────── -->
+  <section class="panel">
+
+    <div class="flex items-center justify-between mb-3">
+      <div class="sec-title mb-0">
+        <i class="fas fa-terminal text-emerald-400"></i>
+        IoT Data Stream — MQTT Terminal
+      </div>
+      <div class="flex items-center gap-2">
+        <span class="text-xs text-slate-600 hidden sm:block" id="logCountLabel">0 events</span>
+        <button id="clearLogsBtn"
+          class="text-xs text-slate-500 hover:text-slate-300 px-2 py-1 rounded border
+                 border-slate-700 hover:border-slate-500 transition-colors">
+          <i class="fas fa-trash-alt mr-1"></i>Clear
+        </button>
+        <button id="pauseLogsBtn"
+          class="text-xs text-slate-500 hover:text-slate-300 px-2 py-1 rounded border
+                 border-slate-700 hover:border-slate-500 transition-colors">
+          <i class="fas fa-pause mr-1" id="pauseIcon"></i><span id="pauseLabel">Pause</span>
+        </button>
+      </div>
+    </div>
+
+    <div class="terminal-window" id="iotTerminal">
+      <div class="text-xs mb-2" style="color:rgba(0,255,136,.35);">
+        SmartPark IoT Gateway v2.4.1 &nbsp;|&nbsp; broker.smartpark.local:1883
+        &nbsp;|&nbsp; Topic: /smartpark/zone-a/sensors/#
+      </div>
+      <div id="logContainer"></div>
+      <div class="mt-1 flex items-center" style="color:rgba(0,255,136,.4);font-size:.72rem;">
+        root@iot-gateway:~$&nbsp;<span class="cursor"></span>
+      </div>
+    </div>
+
+  </section>
+
+</main>
+
+<!-- ═══════════════════════════════════════ SLOT MODAL ══ -->
+<div id="slotModal" class="modal-bg hidden">
+  <div class="modal-box">
+
+    <div class="flex items-start justify-between mb-5">
+      <div>
+        <h3 class="text-white font-bold text-base" id="modalTitle">Slot A1</h3>
+        <p class="text-slate-500 text-xs mt-0.5" id="modalSensor">Sensor: SNS-001 | Zone A</p>
+      </div>
+      <button id="modalClose" class="text-slate-500 hover:text-white text-xl transition-colors leading-none mt-0.5">
+        <i class="fas fa-xmark"></i>
+      </button>
+    </div>
+
+    <!-- Current info -->
+    <div class="bg-slate-800/60 rounded-xl p-3 mb-4 space-y-1.5 text-xs">
+      <div class="flex justify-between">
+        <span class="text-slate-500">Status</span>
+        <span class="font-semibold" id="modalStatus">AVAILABLE</span>
+      </div>
+      <div class="flex justify-between">
+        <span class="text-slate-500">Asset ID</span>
+        <span class="text-slate-300" id="modalAsset">—</span>
+      </div>
+      <div class="flex justify-between">
+        <span class="text-slate-500">Last Event</span>
+        <span class="text-slate-300" id="modalLastEvent">—</span>
+      </div>
+    </div>
+
+    <!-- Actions -->
+    <p class="text-xs text-slate-600 uppercase tracking-widest mb-2">Override Action</p>
+    <div class="grid grid-cols-2 gap-2 mb-3">
+      <button onclick="applyModalAction('occupied')"
+        class="flex items-center gap-1.5 px-3 py-2.5 text-xs font-semibold rounded-xl
+               bg-red-900/40 hover:bg-red-800/60 border border-red-800/60 text-red-300 transition-colors">
+        <i class="fas fa-car-side"></i> Park Car
+      </button>
+      <button onclick="applyModalAction('available')"
+        class="flex items-center gap-1.5 px-3 py-2.5 text-xs font-semibold rounded-xl
+               bg-emerald-900/40 hover:bg-emerald-800/60 border border-emerald-800/60 text-emerald-300 transition-colors">
+        <i class="fas fa-door-open"></i> Free Up
+      </button>
+      <button onclick="applyModalAction('reserved')"
+        class="flex items-center gap-1.5 px-3 py-2.5 text-xs font-semibold rounded-xl
+               bg-amber-900/40 hover:bg-amber-800/60 border border-amber-800/60 text-amber-300 transition-colors">
+        <i class="fas fa-bookmark"></i> Reserve
+      </button>
+      <button onclick="applyModalAction('defective')"
+        class="flex items-center gap-1.5 px-3 py-2.5 text-xs font-semibold rounded-xl
+               bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-300 transition-colors">
+        <i class="fas fa-triangle-exclamation"></i> Fault
+      </button>
+    </div>
+    <button onclick="closeModal()"
+      class="w-full py-2 text-xs text-slate-600 hover:text-slate-400 transition-colors rounded-xl border border-transparent hover:border-slate-700">
+      Cancel
+    </button>
+
+  </div>
+</div>
+
+<!-- ═══════════════════════════════════════ PAYMENT MODAL ══ -->
+<div id="payModal" class="modal-bg hidden">
+  <div class="modal-box" style="width:400px;max-width:94vw;">
+
+    <!-- ── Invoice View ── -->
+    <div id="payViewInvoice">
+      <div class="flex items-center justify-between mb-4">
+        <div>
+          <h3 class="text-white font-bold text-base">
+            <i class="fas fa-credit-card text-purple-400 mr-2"></i>Payment Gateway
+          </h3>
+          <p class="text-slate-500 text-xs mt-0.5" id="paySubtitle">Departure checkout</p>
+        </div>
+        <button id="payModalClose" class="text-slate-500 hover:text-white text-xl transition-colors leading-none">
+          <i class="fas fa-xmark"></i>
+        </button>
+      </div>
+
+      <!-- Receipt card -->
+      <div class="bg-gradient-to-br from-purple-950/60 to-blue-950/60 border border-purple-800/30 rounded-xl p-3 mb-3">
+        <div class="flex items-center justify-between mb-2.5">
+          <span class="text-purple-300 text-xs font-bold uppercase tracking-wider">
+            <i class="fas fa-file-invoice-dollar mr-1"></i>Parking Invoice
+          </span>
+          <span class="text-slate-500 text-xs font-mono" id="payReceiptId">#TXN-00001</span>
+        </div>
+        <div class="grid grid-cols-2 gap-x-5 gap-y-1.5 text-xs">
+          <div class="flex justify-between gap-2">
+            <span class="text-slate-500">Slot</span>
+            <span class="text-white font-bold" id="paySlotLabel">A1</span>
+          </div>
+          <div class="flex justify-between gap-2">
+            <span class="text-slate-500">Zone</span>
+            <span class="text-white font-bold" id="payZone">A</span>
+          </div>
+          <div class="flex justify-between gap-2">
+            <span class="text-slate-500">Asset</span>
+            <span class="text-slate-300 font-mono" id="payAsset">REG-AB1234</span>
+          </div>
+          <div class="flex justify-between gap-2">
+            <span class="text-slate-500">Rate/hr</span>
+            <span class="text-slate-300" id="payRate">$3.50</span>
+          </div>
+          <div class="flex justify-between gap-2">
+            <span class="text-slate-500">Arrived</span>
+            <span class="text-slate-300" id="payArrived">—</span>
+          </div>
+          <div class="flex justify-between gap-2">
+            <span class="text-slate-500">Duration</span>
+            <span class="text-amber-300 font-bold" id="payDuration">—</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Fare breakdown -->
+      <div class="bg-slate-800/40 border border-slate-700/40 rounded-xl p-3 mb-3 space-y-1.5 text-xs">
+        <div class="flex justify-between text-slate-400">
+          <span>Parking Fee</span>
+          <span id="paySubtotalAmt">$0.00</span>
+        </div>
+        <div class="flex justify-between text-slate-400">
+          <span>Tax (8%)</span>
+          <span id="payTaxAmt">$0.00</span>
+        </div>
+        <div class="border-t border-slate-600/50 pt-1.5 flex justify-between items-center">
+          <span class="text-white font-bold">Total Due</span>
+          <span class="text-emerald-400 font-bold text-base" id="payTotalAmt">$0.00</span>
+        </div>
+      </div>
+
+      <!-- Payment method selector -->
+      <p class="text-xs text-slate-600 uppercase tracking-widest mb-2">Select Payment Method</p>
+      <div class="grid grid-cols-2 gap-2 mb-3">
+        <button class="pay-method-btn" onclick="selectPayMethod('card')" data-method="card">
+          <div class="method-icon bg-blue-950/80"><i class="fas fa-credit-card text-blue-400"></i></div>
+          <div>
+            <div class="font-semibold text-xs text-white">Credit Card</div>
+            <div class="text-slate-600" style="font-size:.6rem">Visa / MC / Amex</div>
+          </div>
+        </button>
+        <button class="pay-method-btn" onclick="selectPayMethod('cash')" data-method="cash">
+          <div class="method-icon bg-emerald-950/80"><i class="fas fa-money-bill-wave text-emerald-400"></i></div>
+          <div>
+            <div class="font-semibold text-xs text-white">Cash</div>
+            <div class="text-slate-600" style="font-size:.6rem">Cashier counter</div>
+          </div>
+        </button>
+        <button class="pay-method-btn" onclick="selectPayMethod('mobile')" data-method="mobile">
+          <div class="method-icon bg-purple-950/80"><i class="fas fa-mobile-screen text-purple-400"></i></div>
+          <div>
+            <div class="font-semibold text-xs text-white">Mobile Pay</div>
+            <div class="text-slate-600" style="font-size:.6rem">Apple / Google Pay</div>
+          </div>
+        </button>
+        <button class="pay-method-btn" onclick="selectPayMethod('qr')" data-method="qr">
+          <div class="method-icon bg-amber-950/80"><i class="fas fa-qrcode text-amber-400"></i></div>
+          <div>
+            <div class="font-semibold text-xs text-white">QR Code</div>
+            <div class="text-slate-600" style="font-size:.6rem">Scan to pay</div>
+          </div>
+        </button>
+      </div>
+
+      <button id="payProcessBtn" onclick="processPayment()"
+        class="w-full py-3 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm rounded-xl
+               transition-colors duration-200 disabled:bg-slate-700 disabled:text-slate-500 disabled:cursor-not-allowed"
+        disabled>
+        <i class="fas fa-lock mr-2"></i>Process Payment
+      </button>
+    </div>
+
+    <!-- ── Processing View ── -->
+    <div id="payViewProcessing" class="hidden text-center py-10">
+      <i class="fas fa-circle-notch text-blue-400 text-4xl spin mb-4"></i>
+      <p class="text-white font-semibold text-sm mb-1">Processing Payment…</p>
+      <p class="text-slate-500 text-xs" id="payProcessingMsg">Contacting payment gateway</p>
+    </div>
+
+    <!-- ── Success View ── -->
+    <div id="payViewSuccess" class="hidden text-center py-5">
+      <div class="check-pop inline-flex w-16 h-16 rounded-full bg-emerald-500/15 border-2 border-emerald-500 items-center justify-center mb-4">
+        <i class="fas fa-check text-emerald-400 text-2xl"></i>
+      </div>
+      <p class="text-white font-bold text-lg mb-0.5">Payment Approved</p>
+      <p class="text-slate-500 text-xs mb-4" id="paySuccessMsg">Transaction complete — slot released</p>
+      <div class="bg-slate-800/60 border border-slate-700/40 rounded-xl p-3 text-xs text-left space-y-2 mb-4">
+        <div class="flex justify-between">
+          <span class="text-slate-500">Transaction ID</span>
+          <span class="text-slate-300 font-mono" id="paySuccessTxnId">—</span>
+        </div>
+        <div class="flex justify-between">
+          <span class="text-slate-500">Amount Paid</span>
+          <span class="text-emerald-400 font-bold" id="paySuccessAmt">$0.00</span>
+        </div>
+        <div class="flex justify-between">
+          <span class="text-slate-500">Method</span>
+          <span class="text-slate-300" id="paySuccessMethod">—</span>
+        </div>
+        <div class="flex justify-between">
+          <span class="text-slate-500">Slot Released</span>
+          <span class="text-emerald-400" id="paySuccessSlot">—</span>
+        </div>
+      </div>
+      <button onclick="closePayModal()"
+        class="w-full py-2.5 bg-blue-600 hover:bg-blue-500 text-white text-sm font-semibold rounded-xl transition-colors">
+        <i class="fas fa-check mr-1.5"></i>Done
+      </button>
+    </div>
+
+  </div>
+</div>
+
+<!-- ═══════════════════════════════════════ JAVASCRIPT ══ -->
+<script>
+'use strict';
+
+// ╔══════════════════════════════════════════════════════════════╗
+// ║  SMARTPARK IoT SIMULATOR ENGINE                              ║
+// ║  All state, rendering, simulation, and chart logic           ║
+// ╚══════════════════════════════════════════════════════════════╝
+
+// ── Constants ────────────────────────────────────────────────────
+const TOTAL    = 16;
+const ZONES    = ['A','A','A','A','B','B','B','B','C','C','C','C','D','D','D','D'];
+const LOG_CAP  = 120;   // max log lines kept in DOM
+
+// ── Payment constants ─────────────────────────────────────────────
+const ZONE_RATES   = { A: 3.50, B: 3.00, C: 2.50, D: 2.00 }; // $ per hour
+const TAX_RATE     = 0.08;
+const MIN_MINS     = 15;   // minimum billable duration in minutes
+const SIM_MIN_MINS = 10;   // simulated park time lower bound
+const SIM_MAX_MINS = 115;  // simulated park time upper bound
+const PAY_METHODS  = ['card', 'cash', 'mobile', 'qr'];
+const METHOD_LABELS = { card:'Credit Card', cash:'Cash', mobile:'Mobile Pay', qr:'QR Code' };
+const METHOD_ICONS  = { card:'fa-credit-card', cash:'fa-money-bill-wave', mobile:'fa-mobile-screen', qr:'fa-qrcode' };
+const METHOD_COLORS = { card:'text-blue-400', cash:'text-emerald-400', mobile:'text-purple-400', qr:'text-amber-400' };
+
+// ── State ─────────────────────────────────────────────────────────
+let slots = [];           // Array of slot objects
+let simTimer      = null; // setTimeout handle for simulation
+let isSimRunning  = false;
+let logPaused     = false;
+let logCount      = 0;
+let selectedSlot  = null; // id of slot open in modal
+let recommendedId = null; // id of highlighted recommended slot
+
+// Payment state
+let paymentHistory    = [];   // array of completed transaction objects
+let totalRevenue      = 0;    // running total in $
+let txnCounter        = 0;    // auto-incrementing TXN ID counter
+let pendingPaySlotId  = null; // slot id awaiting manual payment modal
+let selectedPayMethod = null; // method chosen in the payment modal
+let pendingFare       = null; // fare object held while modal is open
+
+// Chart.js instances
+let chartOccupancy    = null;
+let chartDistribution = null;
+
+// Rolling occupancy data (last 20 ticks)
+const OCC_WINDOW = 20;
+let occHistory = new Array(OCC_WINDOW).fill(0);
+let occLabels  = new Array(OCC_WINDOW).fill('');
+
+// ── Slot Model ────────────────────────────────────────────────────
+function buildSlots() {
+  slots = [];
+  for (let i = 0; i < TOTAL; i++) {
+    const zone  = ZONES[i];
+    const posInZone = (i % 4) + 1;
+    slots.push({
+      id        : i + 1,
+      label     : `${zone}${posInZone}`,
+      zone,
+      sensorId  : `SNS-${String(i + 1).padStart(3, '0')}`,
+      status    : 'available',
+      assetId   : null,
+      arrivedAt : null,   // Date.now() timestamp when car parked
+      lastEvent : null,
+      proximity : i + 1   // lower = closer to entrance
+    });
+  }
+}
+
+// ── Utilities ─────────────────────────────────────────────────────
+function now() {
+  return new Date().toLocaleTimeString('en-US', { hour12:false, hour:'2-digit', minute:'2-digit', second:'2-digit' });
+}
+
+function randomAssetId() {
+  const L = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+  const a = L[Math.floor(Math.random() * L.length)];
+  const b = L[Math.floor(Math.random() * L.length)];
+  const n = String(Math.floor(Math.random() * 9000) + 1000);
+  return `REG-${a}${b}${n}`;
+}
+
+function statusColor(s) {
+  return { available:'#10b981', occupied:'#ef4444', reserved:'#f59e0b', defective:'#6b7280' }[s] ?? '#6b7280';
+}
+
+function statusLabel(s) {
+  return { available:'AVAILABLE', occupied:'OCCUPIED', reserved:'RESERVED', defective:'DEFECTIVE' }[s] ?? s.toUpperCase();
+}
+
+function statusIcon(s) {
+  return { available:'fa-parking', occupied:'fa-car', reserved:'fa-bookmark', defective:'fa-triangle-exclamation' }[s] ?? 'fa-question';
+}
+
+function esc(str) {
+  return str.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+}
+
+// ── Slot DOM ──────────────────────────────────────────────────────
+
+// Build inner HTML for a single slot
+function slotHTML(slot) {
+  const iconClass = slot.status === 'occupied' ? 'slot-icon car-enter fas fa-car' : `slot-icon fas ${statusIcon(slot.status)}`;
+  return `
+    <div class="slot-label text-slate-500">${slot.label}</div>
+    <div class="py-0.5"><i class="${iconClass}"></i></div>
+    <div class="slot-status status-color-${slot.status}">${statusLabel(slot.status)}</div>
+    <div class="slot-sensor">${slot.sensorId}</div>
+    ${slot.assetId ? `<div class="slot-asset">${slot.assetId}</div>` : '<div></div>'}
+  `;
+}
+
+// Create and return a new slot element
+function makeSlotEl(slot) {
+  const el = document.createElement('div');
+  el.id        = `slot-${slot.id}`;
+  el.className = `parking-slot slot-${slot.status}`;
+  el.innerHTML = slotHTML(slot);
+  el.addEventListener('click', () => openModal(slot.id));
+  return el;
+}
+
+// Re-render a single slot in place (preserves recommended class)
+function refreshSlotEl(slotId) {
+  const slot = slots.find(s => s.id === slotId);
+  if (!slot) return;
+  const el = document.getElementById(`slot-${slotId}`);
+  if (!el) return;
+
+  // Reset & retrigger animation by toggling off/on
+  el.className = `parking-slot slot-${slot.status}${recommendedId === slotId ? ' slot-recommended' : ''}`;
+  void el.offsetWidth; // reflow for animation restart
+  el.innerHTML = slotHTML(slot);
+}
+
+// Build entire grid (called once during init)
+function renderGrid() {
+  const grid = document.getElementById('parkingGrid');
+  grid.innerHTML = '';
+
+  slots.forEach((slot, idx) => {
+    // Drive aisle between row 2 (idx=7) and row 3 (idx=8)
+    if (idx === 8) {
+      const aisle = document.createElement('div');
+      aisle.className = 'drive-aisle';
+      aisle.innerHTML = `
+        <div class="drive-aisle-line"></div>
+        <span>◄ DRIVE AISLE ►</span>
+        <div class="drive-aisle-line"></div>
+      `;
+      grid.appendChild(aisle);
+    }
+    grid.appendChild(makeSlotEl(slot));
+  });
+}
+
+// ── Metric Dashboard ──────────────────────────────────────────────
+function refreshMetrics() {
+  const occ  = slots.filter(s => s.status === 'occupied').length;
+  const avl  = slots.filter(s => s.status === 'available').length;
+  const res  = slots.filter(s => s.status === 'reserved').length;
+  const def  = slots.filter(s => s.status === 'defective').length;
+  const pct  = v => Math.round((v / TOTAL) * 100);
+
+  document.getElementById('statTotal').textContent     = TOTAL;
+  document.getElementById('statOccupied').textContent  = occ;
+  document.getElementById('statAvailable').textContent = avl;
+  document.getElementById('statDefective').textContent = def;
+
+  document.getElementById('barOccupied').style.width  = pct(occ) + '%';
+  document.getElementById('barAvailable').style.width = pct(avl) + '%';
+  document.getElementById('barDefective').style.width = pct(def) + '%';
+
+  document.getElementById('statOccPct').textContent  = `${pct(occ)}% of capacity`;
+  document.getElementById('statAvlPct').textContent  = `${pct(avl)}% free`;
+  document.getElementById('statDefPct').textContent  = def > 0 ? `${def} sensor(s) offline` : 'All sensors nominal';
+
+  pushChartData(pct(occ));
+  refreshDistChart(avl, occ, res, def);
+}
+
+// ── Status Change ─────────────────────────────────────────────────
+function setSlotStatus(slotId, newStatus, { manual = false, silent = false } = {}) {
+  const slot = slots.find(s => s.id === slotId);
+  if (!slot) return;
+
+  const prev = slot.status;
+  slot.status    = newStatus;
+  slot.lastEvent = now();
+
+  if (newStatus === 'occupied') {
+    slot.assetId   = randomAssetId();
+    slot.arrivedAt = Date.now();
+  } else if (newStatus === 'available') {
+    slot.assetId   = null;
+    slot.arrivedAt = null;
+  }
+
+  // Update DOM slot
+  refreshSlotEl(slotId);
+
+  // Update dashboard numbers
+  refreshMetrics();
+
+  // If recommended slot got taken, clear routing
+  if (recommendedId === slotId && newStatus !== 'available') {
+    clearRouting();
+  }
+
+  // Log the event
+  if (!silent) {
+    const logType = manual ? 'system' : newStatus;
+    const msg = buildLogMsg(slot, prev, newStatus, manual);
+    appendLog(msg, logType);
+  }
+}
+
+function buildLogMsg(slot, prev, next, manual) {
+  const sid = String(slot.id).padStart(2, '0');
+  if (manual) {
+    return `[MANUAL] Slot ${slot.label} [${slot.sensorId}]: ${prev.toUpperCase()} → ${next.toUpperCase()} via operator override.`;
+  }
+  switch (next) {
+    case 'occupied':
+      return `IoT-Sensor #${sid} [${slot.sensorId}]: Status → OCCUPIED. Asset_ID: ${slot.assetId}`;
+    case 'available':
+      return `IoT-Sensor #${sid} [${slot.sensorId}]: Vehicle departed. Slot ${slot.label} now AVAILABLE.`;
+    case 'reserved':
+      return `IoT-Sensor #${sid} [${slot.sensorId}]: Slot ${slot.label} RESERVED via mobile app booking.`;
+    case 'defective':
+      return `IoT-Sensor #${sid} [${slot.sensorId}]: ⚠ SENSOR FAULT — Slot ${slot.label} marked OUT OF ORDER.`;
+    default:
+      return `IoT-Sensor #${sid} [${slot.sensorId}]: Status changed to ${next.toUpperCase()}.`;
+  }
+}
+
+// ── Auto-Simulation ───────────────────────────────────────────────
+function startSim() {
+  isSimRunning = true;
+  appendLog('Auto-Simulation Engine STARTED. Simulating real-world IoT traffic events...', 'system');
+  scheduleTick();
+}
+
+function stopSim() {
+  isSimRunning = false;
+  if (simTimer) { clearTimeout(simTimer); simTimer = null; }
+  appendLog('Auto-Simulation Engine STOPPED. Switched to manual control mode.', 'system');
+}
+
+function scheduleTick() {
+  if (!isSimRunning) return;
+  const delay = 1500 + Math.random() * 1500; // 1.5–3 s
+  simTimer = setTimeout(() => {
+    simTick();
+    scheduleTick();
+  }, delay);
+}
+
+function simTick() {
+  const slot = slots[Math.floor(Math.random() * TOTAL)];
+  const r    = Math.random();
+  let next;
+
+  switch (slot.status) {
+    case 'available':
+      // 68% car arrives, 7% reserved, 4% sensor fault, rest idle
+      if      (r < .68) next = 'occupied';
+      else if (r < .75) next = 'reserved';
+      else if (r < .79) next = 'defective';
+      else return;
+      break;
+
+    case 'occupied':
+      // 55% car leaves (triggers auto-payment), 6% sensor fault, rest idle
+      if (r < .55) {
+        autoProcessPayment(slot.id); // record payment before freeing slot
+        next = 'available';
+      } else if (r < .61) {
+        next = 'defective';
+      } else {
+        return;
+      }
+      break;
+
+    case 'reserved':
+      // 50% car arrives for booking, 30% reservation cancelled
+      if      (r < .50) next = 'occupied';
+      else if (r < .80) next = 'available';
+      else return;
+      break;
+
+    case 'defective':
+      // 38% sensor self-heals
+      if (r < .38) next = 'available';
+      else return;
+      break;
+
+    default: return;
+  }
+
+  setSlotStatus(slot.id, next);
+}
+
+// ── Smart Routing ─────────────────────────────────────────────────
+function runSmartRouting() {
+  clearRouting();
+
+  const avlSlots = slots
+    .filter(s => s.status === 'available')
+    .sort((a, b) => a.proximity - b.proximity);
+
+  if (avlSlots.length === 0) {
+    document.getElementById('routingDisplay').innerHTML = `
+      <div class="text-center py-4">
+        <i class="fas fa-ban text-red-400 text-3xl mb-2"></i>
+        <p class="text-red-400 text-xs font-bold">PARKING LOT FULL</p>
+        <p class="text-slate-600 text-xs mt-1">No available spots found.</p>
+      </div>`;
+    appendLog('Smart Routing: No available slots — lot is at FULL capacity.', 'routing');
+    return;
+  }
+
+  const best      = avlSlots[0];
+  recommendedId   = best.id;
+
+  // Pulse the recommended slot
+  const el = document.getElementById(`slot-${best.id}`);
+  if (el) el.classList.add('slot-recommended');
+
+  // Virtual distance: each proximity unit = ~4.5 m
+  const dist     = Math.round(best.proximity * 4.5);
+  const walkSecs = Math.round(dist / 1.2);
+
+  document.getElementById('routingDisplay').innerHTML = `
+    <div class="space-y-3 fade-up">
+      <div class="bg-blue-950/50 border border-blue-700/40 rounded-xl p-3">
+        <p class="text-blue-400 text-xs font-bold uppercase tracking-wider mb-1">
+          <i class="fas fa-map-pin mr-1"></i>Recommended Slot
+        </p>
+        <div class="flex items-baseline gap-2">
+          <span class="text-white text-2xl font-bold">${best.label}</span>
+          <span class="text-slate-500 text-xs">Zone ${best.zone}</span>
+        </div>
+        <p class="text-slate-600 text-xs mt-0.5">${best.sensorId}</p>
+      </div>
+
+      <div class="grid grid-cols-2 gap-2">
+        <div class="bg-slate-800/60 rounded-xl p-2.5 text-center">
+          <div class="text-white text-lg font-bold">~${dist}m</div>
+          <div class="text-slate-500 text-xs">From Entrance</div>
+        </div>
+        <div class="bg-slate-800/60 rounded-xl p-2.5 text-center">
+          <div class="text-white text-lg font-bold">~${walkSecs}s</div>
+          <div class="text-slate-500 text-xs">Walk Time</div>
+        </div>
+      </div>
+
+      <div class="flex justify-between items-center text-xs">
+        <span class="text-slate-600">${avlSlots.length} spot${avlSlots.length !== 1 ? 's' : ''} available</span>
+        <span class="text-blue-400" style="animation:blink 1.2s step-end infinite">● Highlighted on map</span>
+      </div>
+
+      <button onclick="clearRouting()"
+        class="w-full py-1.5 text-xs text-slate-600 hover:text-slate-300 border border-slate-700
+               hover:border-slate-500 rounded-xl transition-colors">
+        Clear Route
+      </button>
+    </div>`;
+
+  appendLog(
+    `Smart Routing: Optimal → Slot ${best.label} [${best.sensorId}] | Distance ~${dist}m | ${avlSlots.length} alternatives available.`,
+    'routing'
+  );
+
+  // Auto-expire recommendation after 15 s
+  setTimeout(() => { if (recommendedId === best.id) clearRouting(); }, 15000);
+}
+
+function clearRouting() {
+  if (recommendedId) {
+    const el = document.getElementById(`slot-${recommendedId}`);
+    if (el) el.classList.remove('slot-recommended');
+    recommendedId = null;
+  }
+  document.getElementById('routingDisplay').innerHTML = `
+    <div class="flex flex-col items-center justify-center py-5 text-slate-600 text-xs gap-2">
+      <i class="fas fa-route text-3xl opacity-25"></i>
+      <p class="text-center">Press <strong class="text-slate-400">Smart Route</strong> to<br/>find optimal parking</p>
+    </div>`;
+}
+
+// ── Log Terminal ──────────────────────────────────────────────────
+function appendLog(msg, type = 'system') {
+  if (logPaused) return;
+  logCount++;
+
+  const container = document.getElementById('logContainer');
+  const terminal  = document.getElementById('iotTerminal');
+
+  const entry = document.createElement('div');
+  entry.className = 'log-entry';
+  entry.innerHTML = `<span class="log-ts">[${now()}]</span> <span class="log-${type}">${esc(msg)}</span>`;
+  container.appendChild(entry);
+
+  // Trim old entries
+  const all = container.querySelectorAll('.log-entry');
+  if (all.length > LOG_CAP) all[0].remove();
+
+  terminal.scrollTop = terminal.scrollHeight;
+  document.getElementById('logCountLabel').textContent = `${logCount} events`;
+}
+
+// ── Modal ─────────────────────────────────────────────────────────
+function openModal(slotId) {
+  selectedSlot = slotId;
+  const slot = slots.find(s => s.id === slotId);
+  if (!slot) return;
+
+  document.getElementById('modalTitle').textContent     = `Slot ${slot.label}`;
+  document.getElementById('modalSensor').textContent    = `Sensor: ${slot.sensorId} | Zone ${slot.zone}`;
+  document.getElementById('modalAsset').textContent     = slot.assetId ?? '—';
+  document.getElementById('modalLastEvent').textContent = slot.lastEvent ?? '—';
+
+  const statusEl = document.getElementById('modalStatus');
+  statusEl.textContent  = statusLabel(slot.status);
+  statusEl.style.color  = statusColor(slot.status);
+
+  document.getElementById('slotModal').classList.remove('hidden');
+}
+
+function closeModal() {
+  document.getElementById('slotModal').classList.add('hidden');
+  selectedSlot = null;
+}
+
+function applyModalAction(newStatus) {
+  if (selectedSlot === null) return;
+  const slot = slots.find(s => s.id === selectedSlot);
+
+  // Freeing an occupied slot triggers the payment checkout modal
+  if (newStatus === 'available' && slot && slot.status === 'occupied') {
+    const slotId = selectedSlot;
+    closeModal();
+    openPayModal(slotId);
+    return;
+  }
+
+  setSlotStatus(selectedSlot, newStatus, { manual: true });
+  closeModal();
+}
+
+// ── Payment Engine ────────────────────────────────────────────────
+
+// Calculate fare for a departing slot
+function calcFare(slot) {
+  let durationMins;
+  if (slot.arrivedAt) {
+    const realElapsed = (Date.now() - slot.arrivedAt) / 60000;
+    // Real elapsed is usually < 1 min in simulator, so substitute simulated time
+    durationMins = realElapsed < 1
+      ? SIM_MIN_MINS + Math.random() * (SIM_MAX_MINS - SIM_MIN_MINS)
+      : realElapsed;
+  } else {
+    durationMins = SIM_MIN_MINS + Math.random() * (SIM_MAX_MINS - SIM_MIN_MINS);
+  }
+  durationMins = Math.max(Math.round(durationMins), MIN_MINS);
+
+  const rate     = ZONE_RATES[slot.zone] ?? 2.50;
+  const subtotal = +(( durationMins / 60) * rate).toFixed(2);
+  const tax      = +(subtotal * TAX_RATE).toFixed(2);
+  const total    = +(subtotal + tax).toFixed(2);
+  const arrivedDisplay = slot.arrivedAt
+    ? new Date(slot.arrivedAt).toLocaleTimeString('en-US', { hour12:false, hour:'2-digit', minute:'2-digit' })
+    : '—';
+
+  return { durationMins, rate, subtotal, tax, total, arrivedDisplay };
+}
+
+function formatDuration(mins) {
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  return h > 0 ? `${h}h ${m}m` : `${m}m`;
+}
+
+function nextTxnId() {
+  txnCounter++;
+  return `TXN-${String(txnCounter).padStart(5, '0')}`;
+}
+
+// Open the manual payment checkout modal for a departing occupied slot
+function openPayModal(slotId) {
+  const slot = slots.find(s => s.id === slotId);
+  if (!slot) return;
+
+  pendingPaySlotId  = slotId;
+  selectedPayMethod = null;
+  pendingFare       = calcFare(slot);
+  const txnId       = nextTxnId();
+
+  // Store txnId on the modal element for retrieval during processPayment
+  document.getElementById('payModal').dataset.txnId = txnId;
+
+  // Reset to invoice view
+  document.getElementById('payViewInvoice').classList.remove('hidden');
+  document.getElementById('payViewProcessing').classList.add('hidden');
+  document.getElementById('payViewSuccess').classList.add('hidden');
+
+  // Populate invoice fields
+  document.getElementById('paySubtitle').textContent    = `Slot ${slot.label} — departure checkout`;
+  document.getElementById('payReceiptId').textContent   = `#${txnId}`;
+  document.getElementById('paySlotLabel').textContent   = slot.label;
+  document.getElementById('payZone').textContent        = `Zone ${slot.zone}`;
+  document.getElementById('payAsset').textContent       = slot.assetId ?? '—';
+  document.getElementById('payRate').textContent        = `$${pendingFare.rate.toFixed(2)}`;
+  document.getElementById('payArrived').textContent     = pendingFare.arrivedDisplay;
+  document.getElementById('payDuration').textContent    = formatDuration(pendingFare.durationMins);
+  document.getElementById('paySubtotalAmt').textContent = `$${pendingFare.subtotal.toFixed(2)}`;
+  document.getElementById('payTaxAmt').textContent      = `$${pendingFare.tax.toFixed(2)}`;
+  document.getElementById('payTotalAmt').textContent    = `$${pendingFare.total.toFixed(2)}`;
+
+  // Reset method selection and disable process button
+  document.querySelectorAll('.pay-method-btn').forEach(b => b.classList.remove('selected'));
+  document.getElementById('payProcessBtn').disabled = true;
+
+  document.getElementById('payModal').classList.remove('hidden');
+}
+
+function closePayModal() {
+  document.getElementById('payModal').classList.add('hidden');
+  pendingPaySlotId  = null;
+  selectedPayMethod = null;
+  pendingFare       = null;
+}
+
+// Called by the 4 method buttons in the modal
+function selectPayMethod(method) {
+  selectedPayMethod = method;
+  document.querySelectorAll('.pay-method-btn').forEach(b => {
+    b.classList.toggle('selected', b.dataset.method === method);
+  });
+  document.getElementById('payProcessBtn').disabled = false;
+}
+
+// Triggered by the "Process Payment" button
+function processPayment() {
+  if (!selectedPayMethod || !pendingPaySlotId) return;
+
+  const slotId = pendingPaySlotId;
+  const fare   = { ...pendingFare };
+  const method = selectedPayMethod;
+  const txnId  = document.getElementById('payModal').dataset.txnId;
+
+  // Switch to processing view with animated status messages
+  document.getElementById('payViewInvoice').classList.add('hidden');
+  document.getElementById('payViewProcessing').classList.remove('hidden');
+
+  const gatewayMsgs = [
+    'Contacting payment gateway…',
+    'Verifying credentials…',
+    'Authorising transaction…',
+    'Confirming with bank…',
+    'Finalising receipt…',
+  ];
+  let msgIdx = 0;
+  const msgEl    = document.getElementById('payProcessingMsg');
+  const msgTimer = setInterval(() => {
+    msgIdx = (msgIdx + 1) % gatewayMsgs.length;
+    msgEl.textContent = gatewayMsgs[msgIdx];
+  }, 550);
+
+  // Simulate a 2.5-second gateway roundtrip then complete
+  setTimeout(() => {
+    clearInterval(msgTimer);
+    finalisePayment(slotId, fare, method, txnId);
+  }, 2500);
+}
+
+// Record the transaction, free the slot, show success screen
+function finalisePayment(slotId, fare, method, txnId) {
+  const slot = slots.find(s => s.id === slotId);
+  if (!slot) { closePayModal(); return; }
+
+  const txn = {
+    id          : txnId,
+    slotLabel   : slot.label,
+    zone        : slot.zone,
+    assetId     : slot.assetId,
+    method,
+    methodLabel : METHOD_LABELS[method] ?? method,
+    durationMins: fare.durationMins,
+    subtotal    : fare.subtotal,
+    tax         : fare.tax,
+    total       : fare.total,
+    paidAt      : now(),
+  };
+
+  paymentHistory.unshift(txn); // newest first
+  totalRevenue += fare.total;
+
+  // Free the slot without showing another log for the availability change
+  setSlotStatus(slotId, 'available', { silent: true });
+
+  // Write a payment log entry
+  appendLog(
+    `PAYMENT [${txnId}]: Slot ${slot.label} | ${formatDuration(fare.durationMins)} | $${fare.total.toFixed(2)} | ${txn.methodLabel} — APPROVED ✓`,
+    'payment'
+  );
+
+  refreshRevenueStats();
+  renderPayHistory();
+
+  // Populate success screen
+  document.getElementById('payViewProcessing').classList.add('hidden');
+  document.getElementById('payViewSuccess').classList.remove('hidden');
+  document.getElementById('paySuccessTxnId').textContent = txnId;
+  document.getElementById('paySuccessAmt').textContent   = `$${fare.total.toFixed(2)}`;
+  document.getElementById('paySuccessMethod').textContent = txn.methodLabel;
+  document.getElementById('paySuccessSlot').textContent  = `${slot.label} — now available`;
+
+  // Reset pending state (slot is already freed)
+  pendingPaySlotId  = null;
+  selectedPayMethod = null;
+  pendingFare       = null;
+}
+
+// Silent auto-payment used by the simulation engine for departures
+function autoProcessPayment(slotId) {
+  const slot = slots.find(s => s.id === slotId);
+  if (!slot || slot.status !== 'occupied') return;
+
+  const fare   = calcFare(slot);
+  const txnId  = nextTxnId();
+  const method = PAY_METHODS[Math.floor(Math.random() * PAY_METHODS.length)];
+
+  const txn = {
+    id          : txnId,
+    slotLabel   : slot.label,
+    zone        : slot.zone,
+    assetId     : slot.assetId,
+    method,
+    methodLabel : METHOD_LABELS[method],
+    durationMins: fare.durationMins,
+    subtotal    : fare.subtotal,
+    tax         : fare.tax,
+    total       : fare.total,
+    paidAt      : now(),
+  };
+
+  paymentHistory.unshift(txn);
+  totalRevenue += fare.total;
+
+  appendLog(
+    `AUTO-PAY [${txnId}]: Slot ${slot.label} | ${formatDuration(fare.durationMins)} | $${fare.total.toFixed(2)} | ${txn.methodLabel} — APPROVED ✓`,
+    'payment'
+  );
+
+  refreshRevenueStats();
+  renderPayHistory();
+}
+
+// Update the three revenue metric cards
+function refreshRevenueStats() {
+  const count  = paymentHistory.length;
+  const avg    = count > 0 ? totalRevenue / count : 0;
+
+  document.getElementById('statRevenue').textContent  = `$${totalRevenue.toFixed(2)}`;
+  document.getElementById('statTxns').textContent     = count;
+  document.getElementById('statAvgFare').textContent  = `$${avg.toFixed(2)}`;
+
+  // Bar fills scaled to reasonable maximums
+  document.getElementById('barRevenue').style.width = Math.min((totalRevenue / 500) * 100, 100) + '%';
+  document.getElementById('barTxns').style.width    = Math.min((count / 50) * 100, 100) + '%';
+  document.getElementById('barAvgFare').style.width = Math.min((avg / 10) * 100, 100) + '%';
+
+  document.getElementById('statRevenueDetail').textContent =
+    `${count} transaction${count !== 1 ? 's' : ''} collected`;
+
+  // Most-used payment method
+  if (count > 0) {
+    const counts   = paymentHistory.reduce((acc, t) => { acc[t.methodLabel] = (acc[t.methodLabel] ?? 0) + 1; return acc; }, {});
+    const topEntry = Object.entries(counts).sort((a, b) => b[1] - a[1])[0];
+    document.getElementById('statTopMethod').textContent = `Top method: ${topEntry[0]}`;
+  } else {
+    document.getElementById('statTopMethod').textContent = 'No transactions yet';
+  }
+
+  document.getElementById('payHistCount').textContent = `${count} txn${count !== 1 ? 's' : ''}`;
+}
+
+// Render the last 8 transactions in the right-panel history list
+function renderPayHistory() {
+  const list = document.getElementById('payHistoryList');
+  if (paymentHistory.length === 0) {
+    list.innerHTML = `
+      <div class="flex flex-col items-center justify-center py-5 text-slate-700 text-xs gap-1.5">
+        <i class="fas fa-receipt text-2xl opacity-20"></i>
+        <p>No payments processed yet</p>
+      </div>`;
+    return;
+  }
+
+  list.innerHTML = paymentHistory.slice(0, 8).map(t => `
+    <div class="txn-row">
+      <i class="fas ${METHOD_ICONS[t.method] ?? 'fa-credit-card'} ${METHOD_COLORS[t.method] ?? 'text-slate-400'} text-xs flex-shrink-0" style="width:14px;text-align:center;"></i>
+      <div class="flex-1 min-w-0">
+        <div class="flex justify-between items-baseline">
+          <span class="text-white font-semibold">${t.slotLabel}</span>
+          <span class="text-emerald-400 font-bold">$${t.total.toFixed(2)}</span>
+        </div>
+        <div class="flex justify-between text-slate-600" style="font-size:.58rem;">
+          <span>${t.assetId ?? '—'} · ${formatDuration(t.durationMins)}</span>
+          <span>${t.paidAt}</span>
+        </div>
+      </div>
+    </div>
+  `).join('');
+}
+
+// ── Chart.js Initialisation ───────────────────────────────────────
+function initCharts() {
+  const gridColor  = 'rgba(255,255,255,.05)';
+  const tickColor  = '#334155';
+  const tipBg      = '#1e293b';
+  const tipTitle   = '#94a3b8';
+  const tipBody    = '#f1f5f9';
+
+  // ── Occupancy line chart
+  const octx = document.getElementById('occupancyChart').getContext('2d');
+  chartOccupancy = new Chart(octx, {
+    type: 'line',
+    data: {
+      labels   : [...occLabels],
+      datasets : [{
+        label          : 'Occupancy %',
+        data           : [...occHistory],
+        borderColor    : '#3b82f6',
+        backgroundColor: 'rgba(59,130,246,.08)',
+        borderWidth    : 2,
+        pointRadius    : 2,
+        pointHoverRadius: 4,
+        pointBackgroundColor: '#3b82f6',
+        tension        : 0.45,
+        fill           : true,
+      }]
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      animation  : { duration: 350 },
+      interaction: { mode: 'index', intersect: false },
+      plugins: {
+        legend : { display: false },
+        tooltip: {
+          backgroundColor: tipBg,
+          titleColor     : tipTitle,
+          bodyColor      : tipBody,
+          padding        : 8,
+          callbacks      : { label: ctx => ` ${ctx.raw}% occupied` }
+        }
+      },
+      scales: {
+        x: {
+          grid : { color: gridColor },
+          ticks: { color: tickColor, font: { size: 8 }, maxTicksLimit: 6 }
+        },
+        y: {
+          min  : 0, max: 100,
+          grid : { color: gridColor },
+          ticks: { color: tickColor, font: { size: 8 }, callback: v => v + '%' }
+        }
+      }
+    }
+  });
+
+  // ── Distribution doughnut
+  const dctx = document.getElementById('distChart').getContext('2d');
+  chartDistribution = new Chart(dctx, {
+    type: 'doughnut',
+    data: {
+      labels  : ['Available', 'Occupied', 'Reserved', 'Defective'],
+      datasets: [{
+        data           : [TOTAL, 0, 0, 0],
+        backgroundColor: ['#10b981', '#ef4444', '#f59e0b', '#6b7280'],
+        borderColor    : '#0f172a',
+        borderWidth    : 3,
+        hoverOffset    : 6,
+      }]
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      cutout   : '62%',
+      animation: { duration: 400 },
+      plugins  : {
+        legend: {
+          display : true,
+          position: 'right',
+          labels  : { color: '#64748b', font: { size: 9 }, boxWidth: 10, padding: 8 }
+        },
+        tooltip: {
+          backgroundColor: tipBg,
+          titleColor     : tipTitle,
+          bodyColor      : tipBody,
+          padding        : 8,
+        }
+      }
+    }
+  });
+}
+
+function pushChartData(pct) {
+  occHistory.push(pct);
+  occLabels.push(now());
+  if (occHistory.length > OCC_WINDOW) { occHistory.shift(); occLabels.shift(); }
+
+  if (chartOccupancy) {
+    chartOccupancy.data.labels           = [...occLabels];
+    chartOccupancy.data.datasets[0].data = [...occHistory];
+    chartOccupancy.update('none');
+  }
+}
+
+function refreshDistChart(avl, occ, res, def) {
+  if (chartDistribution) {
+    chartDistribution.data.datasets[0].data = [avl, occ, res, def];
+    chartDistribution.update('none');
+  }
+}
+
+// ── Live Clock ────────────────────────────────────────────────────
+function tickClock() {
+  document.getElementById('liveClock').textContent = now();
+}
+
+// ── Event Listeners ───────────────────────────────────────────────
+function bindEvents() {
+  // Auto-sim toggle
+  document.getElementById('autoSimToggle').addEventListener('change', function () {
+    this.checked ? startSim() : stopSim();
+  });
+
+  // Smart Route button
+  document.getElementById('smartRouteBtn').addEventListener('click', runSmartRouting);
+
+  // Modal close
+  document.getElementById('modalClose').addEventListener('click', closeModal);
+
+  // Click outside modal box closes it
+  document.getElementById('slotModal').addEventListener('click', function (e) {
+    if (e.target === this) closeModal();
+  });
+
+  // Clear terminal
+  document.getElementById('clearLogsBtn').addEventListener('click', function () {
+    document.getElementById('logContainer').innerHTML = '';
+    logCount = 0;
+    document.getElementById('logCountLabel').textContent = '0 events';
+    appendLog('Terminal cleared by operator.', 'system');
+  });
+
+  // Pause / Resume terminal
+  document.getElementById('pauseLogsBtn').addEventListener('click', function () {
+    logPaused = !logPaused;
+    document.getElementById('pauseIcon').className = logPaused ? 'fas fa-play mr-1' : 'fas fa-pause mr-1';
+    document.getElementById('pauseLabel').textContent  = logPaused ? 'Resume' : 'Pause';
+  });
+
+  // Payment modal close button
+  document.getElementById('payModalClose').addEventListener('click', closePayModal);
+
+  // Click outside payment modal box closes it
+  document.getElementById('payModal').addEventListener('click', function (e) {
+    if (e.target === this) closePayModal();
+  });
+}
+
+// ── Bootstrap ─────────────────────────────────────────────────────
+function boot() {
+  buildSlots();
+
+  // Set realistic initial states silently (no logs yet)
+  [
+    [2, 'occupied'],
+    [4, 'occupied'],
+    [6, 'reserved'],
+    [9, 'occupied'],
+    [12, 'occupied'],
+    [15, 'defective'],
+  ].forEach(([id, status]) => {
+    const s = slots.find(x => x.id === id);
+    if (!s) return;
+    s.status    = status;
+    s.lastEvent = now();
+    if (status === 'occupied') {
+      s.assetId   = randomAssetId();
+      // Pre-set arrivedAt as if car parked 10–60 min ago so fare calc works realistically
+      s.arrivedAt = Date.now() - (10 + Math.random() * 50) * 60000;
+    }
+  });
+
+  renderGrid();
+  initCharts();
+  refreshMetrics();
+  bindEvents();
+
+  // Clock
+  tickClock();
+  setInterval(tickClock, 1000);
+
+  // Startup logs
+  appendLog('SmartPark IoT Gateway v2.4.1 — initialised.', 'system');
+  appendLog('MQTT Broker connection established: broker.smartpark.local:1883', 'system');
+  appendLog(`Subscribing: /smartpark/zone-a/sensors/# — ${TOTAL} IoT sensors registered.`, 'system');
+  appendLog('Initial parking scan complete. Current lot state loaded successfully.', 'system');
+  appendLog(`Occupancy on startup: ${slots.filter(s => s.status === 'occupied').length}/${TOTAL} spots occupied.`, 'system');
+  appendLog('Payment Gateway v1.0 online — zone rates: A=$3.50 B=$3.00 C=$2.50 D=$2.00 per hour.', 'payment');
+  refreshRevenueStats();
+}
+
+document.addEventListener('DOMContentLoaded', boot);
+</script>
+</body>
+</html>
